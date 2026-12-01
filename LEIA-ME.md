@@ -19,7 +19,28 @@ e acesse http://localhost:5530.
 | Cantina (administrador) | admin@cantina.com | cantina123 |
 | Aluno | aluno@faculdade.com | aluno123 |
 
+> A caixa de acessos de demonstração está **oculta** na tela de login. Para exibi-la, mude `SHOW_DEMO_ACCESS` para `true` no início do `app.js`.
+
 Alunos novos podem se cadastrar na aba **Criar conta** (nome, e-mail e senha).
+
+## Organização do `app.js`
+O código fica em um único arquivo, dividido em seções numeradas (há um índice no topo do arquivo):
+
+1. Constantes e configuração
+2. Utilitários
+3. Banco de dados (localStorage), estado da aba, sessão e rotas
+4. Regras de negócio: pedidos, status, chat e mensagens não lidas
+5. Toast e modal
+6. Views: componentes compartilhados
+7. Views: login e cadastro
+8. Views: estrutura da página (topo e navegação)
+9. Views: aluno (cardápio e meus pedidos)
+10. Views: carrinho e pagamento
+11. Views: cantina (pedidos, cardápio, produto e retirada)
+12. Views: chat por pedido
+13. Render principal
+14. Ações (cliques), login, pagamento e formulários
+15. Eventos globais, sincronização entre abas e inicialização
 
 ## Fluxo
 1. **Cantina** cadastra o cardápio (nome, categoria, preço, foto ou ícone, disponível/esgotado).

@@ -3,13 +3,20 @@
  * e a sessão de login fica no sessionStorage (cada aba pode ser um usuário diferente).
  * Abra uma aba como cantina e outra como aluno para ver pedidos e chat em tempo real.
  */
+
+
 (() => {
   'use strict';
 
-  // ---------------------------------------------------------------- constantes
+  // ---------------------------------------------------------------- 1. Constantes e configuração
+
   const DB_KEY = 'clickfood:db:v1';
   const SESSION_KEY = 'clickfood:session';
   const CART_KEY = 'clickfood:cart';
+
+  // Mostra a caixa "Acessos de demonstração" na tela de login.
+  // Deixe false para ocultar (o código continua aqui, é só trocar para true).
+  const SHOW_DEMO_ACCESS = false;
 
   const CATEGORIES = [
     { id: 'salgados', label: 'Salgados', icon: '🥟' },
@@ -25,11 +32,41 @@
     retirado: { label: 'Retirado', short: 'Retirado' },
     cancelado: { label: 'Cancelado', short: 'Cancelado' },
   };
-  const FLOW = ['pago', 'preparo', 'reservado', 'retirado'];
 
+  const FLOW = ['pago', 'preparo', 'reservado', 'retirado'];
   const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
-  // ---------------------------------------------------------------- dados iniciais
+  // ---------------------------------------------------------------- 2. Utilitários
+
+  function uid(prefix) {
+    return prefix + '_' + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
+  }
+
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const money = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const hhmm = (t) => new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const isToday = (t) => new Date(t).toDateString() === new Date().toDateString();
+  const when = (t) => (isToday(t) ? 'hoje ' : new Date(t).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' ') + hhmm(t);
+  const initials = (n) => String(n || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+  const catOf = (id) => CATEGORIES.find((c) => c.id === id) || { label: id, icon: '🍽️' };
+
+  function makeCode() {
+    let c = '';
+    const rnd = crypto.getRandomValues(new Uint32Array(4));
+    for (let i = 0; i < 4; i++) c += CODE_CHARS[rnd[i] % CODE_CHARS.length];
+    return c;
+  }
+
+  function safeGet(store, key) {
+    try { return store.getItem(key); } catch { return null; }
+  }
+
+  function safeSet(store, key, val) {
+    try { store.setItem(key, val); return true; } catch { return false; }
+  }
+
+  // ---------------------------------------------------------------- 3. Banco de dados (localStorage), estado da aba, sessão e rotas
+
   function seed() {
     const p = (name, category, price, emoji, desc) => ({
       id: uid('p'), name, category, price, emoji, desc, image: '', available: true, createdAt: Date.now(),
@@ -63,33 +100,6 @@
     };
   }
 
-  // ---------------------------------------------------------------- utilitários
-  function uid(prefix) {
-    return prefix + '_' + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
-  }
-  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const money = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-  const hhmm = (t) => new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-  const isToday = (t) => new Date(t).toDateString() === new Date().toDateString();
-  const when = (t) => (isToday(t) ? 'hoje ' : new Date(t).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' ') + hhmm(t);
-  const initials = (n) => String(n || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
-  const catOf = (id) => CATEGORIES.find((c) => c.id === id) || { label: id, icon: '🍽️' };
-
-  function makeCode() {
-    let c = '';
-    const rnd = crypto.getRandomValues(new Uint32Array(4));
-    for (let i = 0; i < 4; i++) c += CODE_CHARS[rnd[i] % CODE_CHARS.length];
-    return c;
-  }
-
-  function safeGet(store, key) {
-    try { return store.getItem(key); } catch { return null; }
-  }
-  function safeSet(store, key, val) {
-    try { store.setItem(key, val); return true; } catch { return false; }
-  }
-
-  // ---------------------------------------------------------------- banco (localStorage)
   let db = loadDb();
 
   function loadDb() {
@@ -109,7 +119,6 @@
     render();
   }
 
-  // ---------------------------------------------------------------- estado da aba
   const state = {
     userId: safeGet(sessionStorage, SESSION_KEY),
     cart: (() => { try { return JSON.parse(safeGet(sessionStorage, CART_KEY)) || {}; } catch { return {}; } })(),
@@ -124,18 +133,19 @@
   const me = () => db.users.find((u) => u.id === state.userId) || null;
   const isAdmin = () => me()?.role === 'admin';
   const myRole = () => (isAdmin() ? 'cantina' : 'aluno');
-
   function saveCart() { safeSet(sessionStorage, CART_KEY, JSON.stringify(state.cart)); }
 
   function route() {
     const parts = (location.hash || '').replace(/^#\/?/, '').split('/');
     return { page: parts[0] || '', id: parts[1] || '' };
   }
+
   function go(hash) {
     if (location.hash === hash) render(); else location.hash = hash;
   }
 
-  // ---------------------------------------------------------------- regras de negócio
+  // ---------------------------------------------------------------- 4. Regras de negócio: pedidos, status, chat e mensagens não lidas
+
   function postMessage(orderId, from, text) {
     db.messages.push({
       id: uid('m'), orderId, from, text, at: Date.now(),
@@ -187,12 +197,15 @@
     const role = myRole();
     return db.messages.filter((m) => m.orderId === orderId && (role === 'aluno' ? !m.readAluno : (m.from === 'aluno' && !m.readCantina))).length;
   }
+
   function myOrders() {
     return isAdmin() ? db.orders : db.orders.filter((o) => o.userId === state.userId);
   }
+
   function totalUnread() {
     return myOrders().reduce((s, o) => s + unreadFor(o.id), 0);
   }
+
   function markRead(orderId) {
     const role = myRole();
     let changed = false;
@@ -204,7 +217,8 @@
     if (changed) safeSet(localStorage, DB_KEY, JSON.stringify(db));
   }
 
-  // ---------------------------------------------------------------- toast & modal
+  // ---------------------------------------------------------------- 5. Toast e modal
+
   function toast(text, kind = '') {
     const root = document.getElementById('toast-root');
     const el = document.createElement('div');
@@ -217,6 +231,7 @@
   let modalRender = null;
   function openModal(fn) { modalRender = fn; renderModal(); }
   function closeModal() { modalRender = null; renderModal(); }
+
   function renderModal() {
     const root = document.getElementById('modal-root');
     if (!modalRender) { root.innerHTML = ''; return; }
@@ -225,50 +240,23 @@
     if (auto) auto.focus();
   }
 
-  // ---------------------------------------------------------------- render principal
-  function render() {
-    const active = document.activeElement;
-    const focusId = active && active.id;
-    const caret = active && 'selectionStart' in active ? active.selectionStart : null;
+  // ---------------------------------------------------------------- 6. Views: componentes compartilhados
 
-    const app = document.getElementById('app');
-    if (!me()) {
-      app.innerHTML = viewAuth();
-    } else {
-      const r = route();
-      const pages = isAdmin()
-        ? { painel: viewAdminOrders, cardapio: viewAdminMenu, chat: viewChat }
-        : { cardapio: viewMenu, pedidos: viewMyOrders, chat: viewChat };
-      const def = isAdmin() ? 'painel' : 'cardapio';
-      const page = pages[r.page] ? r.page : def;
-      if (!pages[r.page] && r.page !== '') { location.replace('#/' + def); }
-      app.innerHTML = viewShell(page, pages[page](r));
-      if (page === 'chat' && r.id) {
-        markRead(r.id);
-        const box = app.querySelector('.chat-msgs');
-        if (box) box.scrollTop = box.scrollHeight;
-        refreshBadges();
-      }
-    }
-
-    if (focusId) {
-      const el = document.getElementById(focusId);
-      if (el) {
-        el.focus();
-        if (caret != null && 'setSelectionRange' in el) { try { el.setSelectionRange(caret, caret); } catch { /* ignore */ } }
-      }
-    }
-    if (modalRender) renderModal();
+  function thumb(p) {
+    return p.image ? `<img src="${esc(p.image)}" alt="${esc(p.name)}">` : `<span aria-hidden="true">${esc(p.emoji || '🍽️')}</span>`;
   }
 
-  function refreshBadges() {
-    const n = totalUnread();
-    document.querySelectorAll('[data-badge="chat"]').forEach((b) => {
-      b.textContent = n; b.classList.toggle('hidden', !n);
-    });
+  function timeline(o) {
+    if (o.status === 'cancelado') return '';
+    const idx = FLOW.indexOf(o.status);
+    return `<div class="timeline">${FLOW.map((s, i) => `<div class="step ${i <= idx ? 'done' : ''}"><div class="bar"></div>${STATUS[s].short}</div>`).join('')}</div>`;
   }
 
-  // ---------------------------------------------------------------- views: auth
+  const itemsText = (o) => o.items.map((i) => `${i.qty}× ${esc(i.name)}`).join(', ');
+  const statusPill = (s) => `<span class="status ${s}">${STATUS[s].label}</span>`;
+
+  // ---------------------------------------------------------------- 7. Views: login e cadastro
+
   function viewAuth() {
     const login = state.authTab === 'login';
     return `
@@ -287,17 +275,18 @@
           ${state.authError ? `<div class="error">${esc(state.authError)}</div>` : ''}
           <button class="btn btn-primary btn-block" type="submit">${login ? 'Entrar' : 'Criar conta de aluno'}</button>
         </form>
-        <div class="demo-box">
+        ${SHOW_DEMO_ACCESS ? `<div class="demo-box">
           <b>Acessos de demonstração</b>
           <div class="row"><span>🏪 Cantina: admin@cantina.com · cantina123</span><button class="btn btn-sm btn-ghost" data-act="demo" data-who="admin">Usar</button></div>
           <div class="row"><span>🎓 Aluno: aluno@faculdade.com · aluno123</span><button class="btn btn-sm btn-ghost" data-act="demo" data-who="aluno">Usar</button></div>
           <span class="muted">Dica: abra uma aba como cantina e outra como aluno para ver os pedidos e o chat chegando em tempo real.</span>
-        </div>
+        </div>` : ''}
       </div>
     </div>`;
   }
 
-  // ---------------------------------------------------------------- views: shell
+  // ---------------------------------------------------------------- 8. Views: estrutura da página (topo e navegação)
+
   function viewShell(page, content) {
     const user = me();
     const unread = totalUnread();
@@ -319,10 +308,7 @@
     <nav class="bottom-nav">${links.map(([id, ic, lb]) => `<a href="#/${id}" class="${active(id)}"><span class="ic">${ic}</span>${lb}${badge(id)}</a>`).join('')}</nav>`;
   }
 
-  // ---------------------------------------------------------------- views: aluno
-  function thumb(p) {
-    return p.image ? `<img src="${esc(p.image)}" alt="${esc(p.name)}">` : `<span aria-hidden="true">${esc(p.emoji || '🍽️')}</span>`;
-  }
+  // ---------------------------------------------------------------- 9. Views: aluno (cardápio e meus pedidos)
 
   function viewMenu() {
     const q = state.search.trim().toLowerCase();
@@ -371,14 +357,6 @@
     ${cartCount ? `<button class="cart-bar" data-act="open-cart"><span class="count">${cartCount}</span><span>Ver carrinho</span><span class="spacer"></span><span>${money(cartTotal)}</span></button>` : ''}`;
   }
 
-  function timeline(o) {
-    if (o.status === 'cancelado') return '';
-    const idx = FLOW.indexOf(o.status);
-    return `<div class="timeline">${FLOW.map((s, i) => `<div class="step ${i <= idx ? 'done' : ''}"><div class="bar"></div>${STATUS[s].short}</div>`).join('')}</div>`;
-  }
-  const itemsText = (o) => o.items.map((i) => `${i.qty}× ${esc(i.name)}`).join(', ');
-  const statusPill = (s) => `<span class="status ${s}">${STATUS[s].label}</span>`;
-
   function viewMyOrders() {
     const list = myOrders().slice().sort((a, b) => b.createdAt - a.createdAt);
     return `
@@ -402,7 +380,8 @@
       : `<div class="panel" style="text-align:center"><p class="muted">Você ainda não fez pedidos.</p><a class="btn btn-primary" href="#/cardapio" style="text-decoration:none">Ver cardápio</a></div>`}`;
   }
 
-  // ---------------------------------------------------------------- carrinho / pagamento
+  // ---------------------------------------------------------------- 10. Views: carrinho e pagamento
+
   function cartModal() {
     const lines = Object.entries(state.cart)
       .map(([id, qty]) => ({ p: db.products.find((x) => x.id === id), qty }))
@@ -471,7 +450,8 @@
       </div>`;
   }
 
-  // ---------------------------------------------------------------- views: cantina
+  // ---------------------------------------------------------------- 11. Views: cantina (pedidos, cardápio, produto e retirada)
+
   function viewAdminOrders() {
     const today = db.orders.filter((o) => isToday(o.createdAt) && o.status !== 'cancelado');
     const byStatus = (s) => db.orders.filter((o) => o.status === s).sort((a, b) => a.createdAt - b.createdAt);
@@ -550,6 +530,7 @@
   }
 
   let draftImage = null;
+
   function productModal(id) {
     const p = db.products.find((x) => x.id === id) || { name: '', category: 'salgados', price: '', emoji: '🍽️', desc: '', image: '', available: true };
     draftImage = p.image || '';
@@ -623,7 +604,8 @@
       <button class="btn btn-ok btn-block" data-act="deliver" data-id="${o.id}">Entregar pedido e marcar como retirado</button>`;
   }
 
-  // ---------------------------------------------------------------- views: chat
+  // ---------------------------------------------------------------- 12. Views: chat por pedido
+
   function highlightCode(text, code) {
     const safe = esc(text);
     if (!code) return safe;
@@ -706,7 +688,52 @@
     commit();
   }
 
-  // ---------------------------------------------------------------- eventos
+  // ---------------------------------------------------------------- 13. Render principal
+
+  function render() {
+    const active = document.activeElement;
+    const focusId = active && active.id;
+    const caret = active && 'selectionStart' in active ? active.selectionStart : null;
+
+    const app = document.getElementById('app');
+    if (!me()) {
+      app.innerHTML = viewAuth();
+    } else {
+      const r = route();
+      const pages = isAdmin()
+        ? { painel: viewAdminOrders, cardapio: viewAdminMenu, chat: viewChat }
+        : { cardapio: viewMenu, pedidos: viewMyOrders, chat: viewChat };
+      const def = isAdmin() ? 'painel' : 'cardapio';
+      const page = pages[r.page] ? r.page : def;
+      if (!pages[r.page] && r.page !== '') { location.replace('#/' + def); }
+      app.innerHTML = viewShell(page, pages[page](r));
+      if (page === 'chat' && r.id) {
+        markRead(r.id);
+        const box = app.querySelector('.chat-msgs');
+        if (box) box.scrollTop = box.scrollHeight;
+        refreshBadges();
+      }
+    }
+
+    if (focusId) {
+      const el = document.getElementById(focusId);
+      if (el) {
+        el.focus();
+        if (caret != null && 'setSelectionRange' in el) { try { el.setSelectionRange(caret, caret); } catch { /* ignore */ } }
+      }
+    }
+    if (modalRender) renderModal();
+  }
+
+  function refreshBadges() {
+    const n = totalUnread();
+    document.querySelectorAll('[data-badge="chat"]').forEach((b) => {
+      b.textContent = n; b.classList.toggle('hidden', !n);
+    });
+  }
+
+  // ---------------------------------------------------------------- 14. Ações (cliques), login, pagamento e formulários
+
   const actions = {
     'auth-tab': (el) => { state.authTab = el.dataset.tab; state.authError = ''; render(); },
     demo: (el) => {
@@ -867,12 +894,15 @@
     },
   };
 
+  // ---------------------------------------------------------------- 15. Eventos globais, sincronização entre abas e inicialização
+
   document.addEventListener('click', (e) => {
     const el = e.target.closest('[data-act]');
     if (!el || el.tagName === 'INPUT') return;
     const fn = actions[el.dataset.act];
     if (fn) { if (el.tagName === 'BUTTON' && el.type !== 'submit') e.preventDefault(); fn(el, e); }
   });
+
   document.addEventListener('change', (e) => {
     const el = e.target;
     if (el.matches('input[data-act]')) actions[el.dataset.act]?.(el, e);
@@ -885,17 +915,20 @@
       }).catch(() => toast('Não foi possível ler essa imagem.', 'err'));
     }
   });
+
   document.addEventListener('input', (e) => {
     const el = e.target;
     if (el.dataset.input === 'search') { state.search = el.value; render(); }
     if (el.dataset.input === 'draft') state.drafts[el.dataset.id] = el.value;
   });
+
   document.addEventListener('submit', (e) => {
     const f = e.target.closest('[data-form]');
     if (!f) return;
     e.preventDefault();
     forms[f.dataset.form]?.(f);
   });
+
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && modalRender) closeModal(); });
   window.addEventListener('hashchange', render);
 
